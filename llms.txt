@@ -1,0 +1,206 @@
+# @packages/defillama-client - Документация для ИИ
+
+## Краткое описание
+
+DeFiLlama API клиент для NestJS с поддержкой TypeScript и полной типобезопасностью. Предоставляет готовый NestJS глобальный модуль для простой интеграции и работы с DeFiLlama API.
+
+## Архитектура
+
+Пакет предоставляет NestJS глобальный модуль `DeFiLlamaModule` для работы с DeFiLlama API через HTTP запросы.
+
+## Структура пакета
+
+```
+src/
+├── main/                                 # NestJS модуль
+│   ├── defillama-client.module.ts        # DeFiLlamaModule - глобальный модуль
+│   └── defillama-client.service.ts       # DeFiLlamaService - основной сервис
+│
+├── types/                                # TypeScript типы и интерфейсы
+│   ├── module-options.interface.ts       # Опции модуля
+│   └── api-types.ts                      # Типы для API (DeFiProtocol, StablecoinData, etc.)
+│
+├── utils/                                # Утилиты
+│   └── injection-keys.ts                 # Ключи для DI
+│
+└── index.ts                              # Точка входа - экспорты всех публичных API
+```
+
+## Основные компоненты
+
+### DeFiLlamaModule
+
+NestJS глобальный модуль для регистрации DeFiLlamaService. Поддерживает асинхронную регистрацию:
+- `forRootAsync(options)` - асинхронная конфигурация через useFactory
+- Экспортирует `DeFiLlamaService` глобально
+
+### DeFiLlamaService
+
+Сервис для работы с DeFiLlama API:
+- Конструктор принимает `DeFiLlamaModuleOptions` через DI
+- `getTopProtocols(limit)` - получение списка топ DeFi протоколов с ограничением по количеству
+- `getProtocol(slug)` - получение детальной информации о DeFi протоколе по его slug
+- `getTotalTVL()` - получение общего TVL всех блокчейнов и разбивки по цепочкам
+- `getStablecoins()` - получение списка стейблкоинов с их метриками и данными по эмиссии
+- `getYieldPools()` - получение списка пулов доходности с информацией об APY и TVL
+- `searchProtocols(query)` - выполнение поиска DeFi протоколов по имени, символу или категории
+- `getBridges()` - получение списка мостов с информацией об объемах трансферов
+
+### DeFiLlamaModuleOptions
+
+Конфигурация для настройки клиента:
+- `baseUrl` - базовый URL API (опционально, по умолчанию: https://api.llama.fi)
+- `timeout` - таймаут запросов в миллисекундах (опционально, по умолчанию: 30000)
+
+**Примечание:** DeFiLlama API не требует API ключа, это бесплатный публичный API.
+
+### Типы данных
+
+Пакет экспортирует следующие типы:
+- `DeFiProtocol` - DeFi протокол с базовыми метриками (camelCase)
+- `DeFiProtocolRaw` - сырые данные от API (snake_case)
+- `DeFiProtocolDetails` - детальная информация о протоколе
+- `TVLData` - данные о Total Value Locked
+- `StablecoinData` - данные о стейблкоине
+- `StablecoinDataRaw` - сырые данные стейблкоина от API
+- `YieldPool` - пул доходности
+- `YieldPoolRaw` - сырые данные пула от API
+- `BridgeData` - данные о мосте
+- `BridgeDataRaw` - сырые данные моста от API
+
+## Использование
+
+### Создание конфигурации в сервисе
+
+Создайте файл конфигурации в вашем сервисе (например, `services/chat-service/src/configs/defillama.config.ts`):
+
+```typescript
+// defillama.config.ts
+import { registerAs } from "@nestjs/config";
+import type { DeFiLlamaModuleOptions } from "@packages/defillama-client";
+import { EnvVariable } from "src/types/enums";
+
+export type DeFiLlamaConfiguration = DeFiLlamaModuleOptions;
+
+const defillamaConfig = registerAs<DeFiLlamaConfiguration>(
+  "defillama",
+  (): DeFiLlamaConfiguration => {
+    return {
+      baseUrl: process.env[EnvVariable.DEFILLAMA_BASE_URL] || "https://api.llama.fi",
+      timeout: Number(process.env[EnvVariable.DEFILLAMA_TIMEOUT]) || 30000,
+    };
+  },
+);
+
+export default defillamaConfig;
+```
+
+### Регистрация модуля
+
+```typescript
+// app.module.ts
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { DeFiLlamaModule } from '@packages/defillama-client';
+import defillamaConfig from 'src/configs/defillama.config';
+import type { DeFiLlamaConfiguration } from 'src/configs/defillama.config';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+      load: [defillamaConfig],
+    }),
+    DeFiLlamaModule.forRootAsync<[DeFiLlamaConfiguration]>({
+      useFactory: (config: DeFiLlamaConfiguration) => config,
+      inject: [defillamaConfig.KEY],
+      imports: [ConfigModule],
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+### Использование сервиса
+
+```typescript
+// defi-data.service.ts
+import { Injectable } from '@nestjs/common';
+import { DeFiLlamaService } from '@packages/defillama-client';
+import type { DeFiProtocol, DeFiProtocolDetails, TVLData, StablecoinData, YieldPool, BridgeData } from '@packages/defillama-client';
+
+@Injectable()
+export class DeFiDataService {
+  constructor(private readonly defillama: DeFiLlamaService) {}
+
+  async getTopProtocols(limit: number = 100): Promise<DeFiProtocol[]> {
+    return await this.defillama.getTopProtocols(limit);
+  }
+
+  async getProtocolDetails(slug: string): Promise<DeFiProtocolDetails> {
+    return await this.defillama.getProtocol(slug);
+  }
+
+  async getTotalTVL(): Promise<TVLData> {
+    return await this.defillama.getTotalTVL();
+  }
+
+  async getStablecoins(): Promise<StablecoinData[]> {
+    return await this.defillama.getStablecoins();
+  }
+
+  async getYieldPools(): Promise<YieldPool[]> {
+    return await this.defillama.getYieldPools();
+  }
+
+  async searchProtocols(query: string): Promise<DeFiProtocol[]> {
+    return await this.defillama.searchProtocols(query);
+  }
+
+  async getBridges(): Promise<BridgeData[]> {
+    return await this.defillama.getBridges();
+  }
+}
+```
+
+## Переменные окружения
+
+- `DEFILLAMA_BASE_URL` - Базовый URL API (опционально, по умолчанию: `https://api.llama.fi`)
+- `DEFILLAMA_TIMEOUT` - Таймаут запросов в миллисекундах (опционально, по умолчанию: `30000`)
+
+**Примечание:** DeFiLlama API не требует API ключа, это бесплатный публичный API.
+
+## Экспорты (index.ts)
+
+Пакет экспортирует:
+
+Модули:
+- `DeFiLlamaModule` (default export)
+
+Сервисы:
+- `DeFiLlamaService` (default export)
+
+Типы:
+- `DeFiLlamaModuleOptions` / `DeFiLlamaModuleAsyncOptions`
+- `DeFiProtocol`, `DeFiProtocolRaw`, `DeFiProtocolDetails`
+- `TVLData`, `StablecoinData`, `StablecoinDataRaw`
+- `YieldPool`, `YieldPoolRaw`, `BridgeData`, `BridgeDataRaw`
+
+## Важные замечания
+
+1. **Конфигурация**: Конфигурация должна создаваться в сервисе, который использует пакет, а не в самом пакете
+2. **Трансформация данных**: Методы автоматически преобразуют данные из snake_case в camelCase
+3. **Таймауты**: По умолчанию 30 секунд, можно переопределить в конфигурации
+4. **Обработка ошибок**: Все ошибки логируются через `LoggerService` из `@makebelieve21213-packages/logger`
+5. **Домены API**: DeFiLlama использует разные домены для разных эндпоинтов (api.llama.fi, stablecoins.llama.fi, yields.llama.fi, bridges.llama.fi)
+
+## Тестирование
+
+Пакет имеет 100% покрытие тестами. Все компоненты протестированы через Jest.
+
+## Зависимости
+
+- `@nestjs/common` - NestJS core
+- `@nestjs/config` - NestJS config (опционально, для async конфигурации)
+- `@makebelieve21213-packages/logger` - Логирование
+- `reflect-metadata` - TypeScript decorators
